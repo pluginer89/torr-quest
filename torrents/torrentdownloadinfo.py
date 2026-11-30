@@ -1,13 +1,10 @@
-import asyncio
-import re
 import time
 import aiohttp
 import math
 from bs4 import BeautifulSoup
-from helper.asyncioPoliciesFix import decorator_asyncio_fix
 from helper.html_scraper import Scraper
+from helper.magnet import build_magnet, find_hash
 from constants.base_url import TORRENTDOWNLOADINFO
-from constants.headers import HEADER_AIO
 
 
 class TorrentDownloadInfo:
@@ -15,42 +12,6 @@ class TorrentDownloadInfo:
     def __init__(self):
         self.BASE_URL = TORRENTDOWNLOADINFO
         self.LIMIT = None
-
-    @decorator_asyncio_fix
-    async def _individual_scrap(self, session, url, obj, sem):
-        async with sem:
-            try:
-                async with session.get(url, headers=HEADER_AIO) as res:
-                    html = await res.text()
-                    soup = BeautifulSoup(html, "html.parser")
-                    try:
-                        info_table = soup.find("table", class_="table3 torrentinfo")
-                        hash_text = info_table.find_all("tr")[3].get_text(strip=True)
-                        obj["hash"] = hash_text.split(":")[1].strip()
-                    except:
-                        ...
-                    try:
-                        magnet = soup.find(
-                            "a", href=re.compile(r"^magnet:\?xt=urn:btih:")
-                        )
-                        obj["magnet"] = magnet["href"]
-                    except:
-                        ...
-            except:
-                return None
-
-    async def _get_torrent(self, result, session, urls):
-        tasks = []
-        sem = asyncio.Semaphore(3)
-        for idx, url in enumerate(urls):
-            for obj in result["data"]:
-                if obj["url"] == url:
-                    task = asyncio.create_task(
-                        self._individual_scrap(session, url, result["data"][idx], sem)
-                    )
-                    tasks.append(task)
-        await asyncio.gather(*tasks)
-        return result
 
     def _parser(self, htmls):
         try:
@@ -67,16 +28,24 @@ class TorrentDownloadInfo:
                     tds = tr.find_all("td")
                     if len(tds) < 5:
                         continue
-                    name = tds[0].get_text(strip=True)
                     a_tag = tds[0].find("a", href=True)
                     if not a_tag:
                         continue
+                    # The link text alone; the cell also holds "» Movies".
+                    name = " ".join(a_tag.get_text().split())
+                    category_tag = tds[0].find("span", class_="smallish")
+                    category = category_tag.get_text(strip=True).lstrip("»").strip() if category_tag else None
                     url = self.BASE_URL + a_tag["href"]
                     list_of_urls.append(url)
+                    # The info hash is the first path segment of the result
+                    # URL, so no detail page is needed for the magnet.
+                    info_hash = find_hash(a_tag["href"])
+                    if not info_hash:
+                        continue
                     date = tds[1].get_text(strip=True)
                     size = tds[2].get_text(strip=True)
-                    seeders = tds[3].get_text(strip=True)
-                    leechers = tds[4].get_text(strip=True)
+                    seeders = tds[3].get_text(strip=True).replace(",", "")
+                    leechers = tds[4].get_text(strip=True).replace(",", "")
                     my_dict["data"].append(
                         {
                             "name": name,
@@ -84,7 +53,10 @@ class TorrentDownloadInfo:
                             "date": date,
                             "seeders": seeders,
                             "leechers": leechers,
+                            "category": category,
                             "url": url,
+                            "hash": info_hash,
+                            "magnet": build_magnet(info_hash, name),
                         }
                     )
                     if len(my_dict["data"]) == self.LIMIT:
@@ -105,12 +77,10 @@ class TorrentDownloadInfo:
         html = await Scraper().get_all_results(session, url)
         if not html or not html[0]:
             return None
-        result, urls = self._parser(html)
+        result, _ = self._parser(html)
         if result is not None:
-            results = await self._get_torrent(result, session, urls)
-            results["time"] = time.time() - start_time
-            results["total"] = len(results["data"])
-            return results
+            result["time"] = time.time() - start_time
+            result["total"] = len(result["data"])
         return result
 
     async def search(self, query, page, limit):

@@ -18,7 +18,13 @@ class NyaaSi:
                 soup = BeautifulSoup(html, "html.parser")
 
                 my_dict = {"data": []}
-                for tr in (soup.find("table")).find_all("tr")[1:]:
+                table = soup.find("table")
+                if table is None:
+                    # Nyaa renders no table at all when nothing matches.
+                    if "No results found" in html:
+                        return {"data": [], "current_page": None, "total_pages": None}
+                    return None
+                for tr in table.find_all("tr")[1:]:
                     td = tr.find_all("td")
                     name = td[1].find_all("a")[-1].text
                     url = td[1].find_all("a")[-1]["href"]

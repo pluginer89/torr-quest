@@ -4,6 +4,11 @@ from helper.is_site_available import check_if_site_available
 import time
 import asyncio
 from helper.error_messages import error_handler
+from helper.source import tag_source
+
+# Per-site cap so one slow site can't push the combined call past a
+# client's timeout (Warp waits 30 s).
+SITE_TIMEOUT = 20
 
 
 router = APIRouter(tags=["Combo Routes"])
@@ -24,7 +29,7 @@ async def _collect_combo_results(
 
     for site in sites_list:
         task_sites.append(site)
-        tasks.append(asyncio.create_task(build_call(site)))
+        tasks.append(asyncio.create_task(asyncio.wait_for(build_call(site), SITE_TIMEOUT)))
 
     combo: Dict[str, Any] = {"data": []}
     total_torrents_overall = 0
@@ -32,11 +37,17 @@ async def _collect_combo_results(
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     for site, res in zip(task_sites, results):
+        if isinstance(res, asyncio.TimeoutError):
+            failed_sites.append({"site": site, "error": f"timed out after {SITE_TIMEOUT}s"})
+            continue
         if isinstance(res, Exception):
-            failed_sites.append({"site": site, "error": str(res)})
+            failed_sites.append({"site": site, "error": str(res) or type(res).__name__})
             continue
         if not isinstance(res, dict):
+            # Scrapers return None when the site is down, blocked or changed.
+            failed_sites.append({"site": site, "error": "unavailable"})
             continue
+        tag_source(res, site)
 
         torrents = res.get("data")
         if isinstance(torrents, list) and torrents:

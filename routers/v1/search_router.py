@@ -3,6 +3,7 @@ from typing import Optional
 from helper.is_site_available import check_if_site_available
 from fastapi import status
 from helper.error_messages import error_handler
+from helper.source import tag_source
 
 router = APIRouter(tags=["Search"])
 
@@ -29,7 +30,7 @@ async def search_for_torrents(
                 json_message={"error": "Failed to fetch results from this site. It may be blocked, down, or unreachable."},
             )
         elif len(resp["data"]) > 0:
-            return resp
+            return tag_source(resp, site)
         else:
             return error_handler(
                 status_code=status.HTTP_404_NOT_FOUND,

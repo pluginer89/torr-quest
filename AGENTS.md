@@ -2,7 +2,7 @@
 
 ## Repo overview
 
-FastAPI app that scrapes 17 torrent sites using `aiohttp` + `BeautifulSoup`, with a Cloudflare bypass stack: **`cloudscraper` → `playwright`**. No database, no ORM.
+FastAPI torrent search server (Warp MediaCenter's link source). 9 registered sources — JSON APIs where they exist (apibay for The Pirate Bay, Knaben, YTS), `aiohttp` + `BeautifulSoup` scrapers elsewhere, with a Cloudflare fallback stack **`cloudscraper` → `playwright`**. No database, no ORM.
 
 ## Entrypoint
 
@@ -26,7 +26,7 @@ No tests, no linter, no type checker — none configured in the repo.
 | Directory | Purpose |
 |-----------|---------|
 | `routers/v1/` | FastAPI route definitions (search, trending, recent, category, combo, sites, search_url) |
-| `torrents/` | One scraper class per site (17 files). Each implements `search()`, `trending()`, `recent()`, `search_by_category()` |
+| `torrents/` | One class per site. Each implements `search()`, `trending()`, `recent()` (and `search_by_category()` where supported); return `None` when the site is down/blocked/changed, `{"data": []}` when nothing matched. Files not in the registry (1337x, TorLock, TorrentFunk, YourBitTorrent, TorrentGalaxy, MagnetDL, Zooqle, LibGen) are Cloudflare-challenged or dead |
 | `helper/is_site_available.py` | Single source of truth: site registry with capabilities & limits |
 | `helper/cloudflare_scraper.py` | Dual‑backend: tries `cloudscraper` (sync‑in‑thread), falls back to `playwright` if it detects a challenge page |
 | `helper/html_scraper.py` | `aiohttp`‑based fetcher for non‑Cloudflare scrapers, with 15s timeout |
@@ -62,7 +62,11 @@ Set `HTTP_PROXY` env var to route scrapers through a proxy (e.g., `dperson/torpr
 - `routers/v1/catergory_router.py` has a typo in filename — keep the misspelled name for consistency.
 - Each scraper class is instantiated fresh per request: `all_sites[site]["website"]().search(...)`.
 - **Cloudflare bypass** uses two‑layer fallback: `cloudscraper` (sync‑in‑thread) first; if the response is a challenge page (`"Just a moment"`, `cf_chl_opt`, `Loading...`+redirect, or <500 bytes), Playwright headless browser is started as fallback. Playwright browser is a lazy singleton (shared across requests).
-- Sites using Cloudflare **Turnstile** (1337x, kickass) cannot be bypassed automatically — they return `None` and the API returns 503.
+- Don't treat `challenge-platform` as a challenge marker: Cloudflare injects that beacon into every proxied page.
+- 1337x/TorLock/TorrentFunk/YourBitTorrent show a Cloudflare managed (human-check) challenge that neither cloudscraper nor headless Playwright passes; 1337x content arrives through Knaben instead.
+- Registered sources: nyaasi, piratebay (apibay.org JSON; spaces must be `+`), yts, limetorrent, torrentdownloadinfo (magnet built from the hash in the result URL), knaben (POST JSON API), kickass, bitsearch (bitsearch.eu, `sort=seeders`), torrentdownloads (torrentdownloads.pro; detail page per row for the hash).
+- `/api/v1/all/*` tags every row with `source` (registry key), caps each site at `SITE_TIMEOUT` (20 s) and lists sites that failed or timed out in `failed_sites`.
+- Build magnets with `helper/magnet.py` (`build_magnet`, `find_hash`).
 - **YTS** uses the unofficial JSON API at `https://movies-api.accel.li/api/v2` (YIFY v2 API format) instead of HTML scraping. Much faster than scraper-based providers.
 - `helper/is_site_available.py` is the site registry — add new sites there and create a class in `torrents/`.
 - No test suite, no CI, no pre-commit hooks.

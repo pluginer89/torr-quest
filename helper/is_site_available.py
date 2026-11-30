@@ -1,10 +1,12 @@
-from torrents.glodls import Glodls
+from torrents.bitsearch import Bitsearch
+from torrents.kickass import Kickass
+from torrents.knaben import Knaben
 from torrents.limetorrents import Limetorrent
 from torrents.nyaa_si import NyaaSi
 from torrents.pirate_bay import PirateBay
-from torrents.torrentProject import TorrentProject
 from torrents.yts import Yts
 from torrents.torrentdownloadinfo import TorrentDownloadInfo
+from torrents.torrentdownloads import TorrentDownloads
 
 all_sites = {
     "nyaasi": {
@@ -25,7 +27,7 @@ all_sites = {
         "recent_available": True,
         "recent_category_available": True,
         "categories": ["tv"],
-        "limit": 50,
+        "limit": 100,
     },
     "yts": {
         "website": Yts,
@@ -61,26 +63,6 @@ all_sites = {
         ],  # applications and tv-shows
         "limit": 50,
     },
-    "glodls": {
-        "website": Glodls,
-        "trending_available": True,
-        "trending_category": False,
-        "search_by_category": False,
-        "recent_available": True,
-        "recent_category_available": False,
-        "categories": [],
-        "limit": 45,
-    },
-    "torrentproject": {
-        "website": TorrentProject,
-        "trending_available": False,
-        "trending_category": False,
-        "search_by_category": False,
-        "recent_available": False,
-        "recent_category_available": False,
-        "categories": [],
-        "limit": 20,
-    },
     "torrentdownloadinfo": {
         "website": TorrentDownloadInfo,
         "trending_available": False,
@@ -90,6 +72,46 @@ all_sites = {
         "recent_category_available": False,
         "categories": [],
         "limit": 50,
+    },
+    "knaben": {
+        "website": Knaben,
+        "trending_available": False,
+        "trending_category": False,
+        "search_by_category": False,
+        "recent_available": False,
+        "recent_category_available": False,
+        "categories": [],
+        "limit": 50,
+    },
+    "kickass": {
+        "website": Kickass,
+        "trending_available": True,
+        "trending_category": False,
+        "search_by_category": False,
+        "recent_available": True,
+        "recent_category_available": False,
+        "categories": [],
+        "limit": 20,
+    },
+    "bitsearch": {
+        "website": Bitsearch,
+        "trending_available": True,
+        "trending_category": False,
+        "search_by_category": False,
+        "recent_available": False,
+        "recent_category_available": False,
+        "categories": [],
+        "limit": 20,
+    },
+    "torrentdownloads": {
+        "website": TorrentDownloads,
+        "trending_available": False,
+        "trending_category": False,
+        "search_by_category": False,
+        "recent_available": False,
+        "recent_category_available": False,
+        "categories": [],
+        "limit": 25,
     },
 }
 

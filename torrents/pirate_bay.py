@@ -1,99 +1,111 @@
-import re
 import time
+from datetime import datetime, timezone
+from urllib.parse import quote_plus
+
 import aiohttp
-from bs4 import BeautifulSoup
-from helper.html_scraper import Scraper
-from constants.base_url import PIRATEBAY
+
+from constants.base_url import APIBAY, PIRATEBAY
+from constants.headers import HEADER_AIO
+from helper.magnet import build_magnet
+
+# apibay.org is The Pirate Bay's own JSON API; the HTML mirrors keep moving.
+_NO_RESULTS_HASH = "0" * 40
+_CATEGORY_GROUPS = {1: "Audio", 2: "Video", 3: "Applications", 4: "Games", 5: "Porn", 6: "Other"}
+_TV_CATEGORIES = {205, 208}  # TV shows, HD TV shows
+
+
+def human_size(num_bytes):
+    size = float(num_bytes or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            return f"{size:.2f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
 
 
 class PirateBay:
     _name = "Pirate Bay"
+
     def __init__(self):
         self.BASE_URL = PIRATEBAY
         self.LIMIT = None
 
-    def _parser(self, htmls):
+    async def _get_json(self, path):
         try:
-            for html in htmls:
-                soup = BeautifulSoup(html, "html.parser")
-
-                my_dict = {"data": []}
-                for tr in soup.find_all("tr")[1:]:
-                    td = tr.find_all("td")
-                    try:
-                        name = td[1].find("a").text
-                    except:
-                        name = None
-                    if name:
-                        url = td[1].find("a")["href"]
-                        magnet = td[3].find_all("a")[0]["href"]
-                        size = td[4].text.strip()
-                        seeders = td[5].text
-                        leechers = td[6].text
-                        category = td[0].find_all("a")[0].text
-                        uploader = td[7].text
-                        dateUploaded = td[2].text
-                           
-                        my_dict["data"].append(
-                            {
-                                "name": name,
-                                "size": size,
-                                "seeders": seeders,
-                                "leechers": leechers,
-                                "category": category,
-                                "uploader": uploader,
-                                "url": url,
-                                "date": dateUploaded,
-                                "hash": re.search(
-                                    r"([{a-f\d,A-F\d}]{32,40})\b", magnet
-                                ).group(0),
-                                "magnet": magnet,
-                            }
-                        )
-                    if len(my_dict["data"]) == self.LIMIT:
-                        break
-                last_tr = soup.find_all("tr")[-1]
-                potential_page_link = last_tr.find("td").find("a").href
-                check_if_pagination_available = potential_page_link is not None and potential_page_link[:len("/search/")] == "/search/"
-                if check_if_pagination_available:
-                    current_page = last_tr.find("td").find("b").text
-                    my_dict["current_page"] = int(current_page)
-                    my_dict["total_pages"] = int(
-                        last_tr.find("td").find_all("a")[-2].text
-                    )
-                return my_dict
-        except:
+            # A query with no matches takes apibay ~20 s to answer.
+            timeout = aiohttp.ClientTimeout(total=12)
+            async with aiohttp.ClientSession() as session:
+                async with session.get(APIBAY + path, headers=HEADER_AIO, timeout=timeout) as resp:
+                    if resp.status != 200:
+                        return None
+                    return await resp.json(content_type=None)
+        except Exception:
             return None
 
-    async def search(self, query, page, limit):
-        async with aiohttp.ClientSession() as session:
-            start_time = time.time()
-            self.LIMIT = limit
-            url = self.BASE_URL + "/search/{}/{}/99/0".format(query, page)
-            return await self.parser_result(start_time, url, session)
+    def _transform(self, item):
+        info_hash = str(item.get("info_hash") or "").upper()
+        if not info_hash or info_hash == _NO_RESULTS_HASH:
+            return None
+        try:
+            added = datetime.fromtimestamp(int(item.get("added") or 0), tz=timezone.utc).strftime("%Y-%m-%d")
+        except (TypeError, ValueError):
+            added = ""
+        try:
+            group = _CATEGORY_GROUPS.get(int(item.get("category") or 0) // 100, "Other")
+        except (TypeError, ValueError):
+            group = "Other"
+        name = item.get("name") or ""
+        return {
+            "name": name,
+            "size": human_size(item.get("size")),
+            "seeders": str(item.get("seeders") or 0),
+            "leechers": str(item.get("leechers") or 0),
+            "category": group,
+            "uploader": item.get("username") or "",
+            "url": f"{self.BASE_URL}/description.php?id={item.get('id')}",
+            "date": added,
+            "hash": info_hash,
+            "magnet": build_magnet(info_hash, name),
+            "imdb": item.get("imdb") or None,
+        }
 
-    async def parser_result(self, start_time, url, session):
-        html = await Scraper().get_all_results(session, url)
-        results = self._parser(html)
-        if results is not None:
-            results["time"] = time.time() - start_time
-            results["total"] = len(results["data"])
-            return results
-        return results
+    def _build(self, items, start_time, keep=None):
+        if not isinstance(items, list):
+            return None
+        data = []
+        for item in items:
+            if keep is not None and not keep(item):
+                continue
+            row = self._transform(item)
+            if row:
+                data.append(row)
+            if self.LIMIT and len(data) >= self.LIMIT:
+                break
+        return {
+            "data": data,
+            "current_page": 1,
+            "total_pages": 1,
+            "time": time.time() - start_time,
+            "total": len(data),
+        }
+
+    async def search(self, query, page, limit):
+        self.LIMIT = limit
+        start_time = time.time()
+        # Spaces must be "+": apibay returns nothing for "%20".
+        items = await self._get_json(f"/q.php?q={quote_plus(query)}&cat=0")
+        return self._build(items, start_time)
 
     async def trending(self, category, page, limit):
-        async with aiohttp.ClientSession() as session:
-            start_time = time.time()
-            self.LIMIT = limit
-            url = self.BASE_URL + "/top/all"
-            return await self.parser_result(start_time, url, session)
+        self.LIMIT = limit
+        start_time = time.time()
+        items = await self._get_json("/precompiled/data_top100_all.json")
+        return self._build(items, start_time)
 
     async def recent(self, category, page, limit):
-        async with aiohttp.ClientSession() as session:
-            start_time = time.time()
-            self.LIMIT = limit
-            if not category:
-                url = self.BASE_URL + "/recent"
-            else:
-                url = self.BASE_URL + "/{}/latest/".format(category)
-            return await self.parser_result(start_time, url, session)
+        self.LIMIT = limit
+        start_time = time.time()
+        items = await self._get_json("/precompiled/data_top100_recent.json")
+        keep = None
+        if category == "tv":
+            keep = lambda item: int(item.get("category") or 0) in _TV_CATEGORIES
+        return self._build(items, start_time, keep)

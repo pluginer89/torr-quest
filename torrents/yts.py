@@ -1,19 +1,9 @@
 import time
 import aiohttp
 from constants.base_url import YTS
+from helper.magnet import build_magnet
 
 API_BASE = "https://movies-api.accel.li/api/v2"
-
-TRACKERS = (
-    "&tr=udp://open.stealth.si:80/announce"
-    "&tr=udp://tracker.opentrackr.org:1337/announce"
-    "&tr=udp://tracker.torrent.eu.org:451/announce"
-    "&tr=udp://tracker.moeking.me:6969/announce"
-)
-
-
-def _magnet(hash, name):
-    return f"magnet:?xt=urn:btih:{hash}&dn={name}{TRACKERS}"
 
 
 class Yts:
@@ -42,8 +32,10 @@ class Yts:
                     "type": t["type"],
                     "size": t["size"],
                     "torrent": t["url"],
-                    "magnet": _magnet(h, movie["title"]),
+                    "magnet": build_magnet(h, movie["title"]),
                     "hash": h,
+                    "seeders": t.get("seeds", 0),
+                    "leechers": t.get("peers", 0),
                 }
             )
         return {

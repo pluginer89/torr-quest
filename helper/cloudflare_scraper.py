@@ -92,11 +92,13 @@ class CloudflareScraper:
     def _looks_like_challenge(text):
         if not text or len(text) < 500:
             return True
+        # Not "challenge-platform": Cloudflare injects that beacon script into
+        # every page it proxies, including normal, unchallenged ones.
         triggers = [
-            "Just a moment",
+            "<title>Just a moment",
             "cf_chl_opt",
-            "challenge-platform",
             "__cf_chl_tk",
+            "cf-turnstile",
         ]
         if any(t in text for t in triggers):
             return True
